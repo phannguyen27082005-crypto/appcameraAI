@@ -1,24 +1,73 @@
-import React, { useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Modal, Pressable, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import { registerGlobals, VideoTrack } from '@livekit/react-native';
 import { Room, RoomEvent, RemoteVideoTrack, RemoteTrackPublication, RemoteParticipant, Track } from 'livekit-client';
 import { useApp } from '../context/AppContext';
-import { livekitRequest, ViewerSession } from '../services/livekitService';
+import { getLivekitOrigin, livekitRequest, ViewerSession } from '../services/livekitService';
 import { isCameraVideo, playbackProgress } from '../utils/cameraPlayback';
 registerGlobals();
 type Status = 'connecting' | 'connected' | 'disconnected';
-interface Props { cameraId: string; onStatus: (status: Status) => void }
+interface Props { cameraId: string; isFocused?: boolean; onStatus: (status: Status) => void }
 type VideoRef = { participant: RemoteParticipant; publication: RemoteTrackPublication; source: Track.Source };
-export function LiveKitViewer({ cameraId, onStatus }: Props) {
+export function LiveKitViewer({ cameraId, isFocused = true, onStatus }: Props) {
   const { user } = useApp();
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [revision, setRevision] = useState(0);
   const [video, setVideo] = useState<VideoRef>();
   const [message, setMessage] = useState('Đang kết nối camera…');
+  const [status, setStatus] = useState<Status>('connecting');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showFsControls, setShowFsControls] = useState(true);
+  const onStatusRef = useRef(onStatus);
+  const statusRef = useRef<Status>('connecting');
+  const connectedOriginRef = useRef<string | null>(null);
+  const wasFocusedRef = useRef(isFocused);
+  const fullscreenActive = isFullscreen && isFocused;
+  const enterFullscreen = useCallback(() => {
+    setIsFullscreen(true);
+    setShowFsControls(true);
+  }, []);
+  const exitFullscreen = useCallback(() => {
+    setIsFullscreen(false);
+  }, []);
+  useEffect(() => {
+    onStatusRef.current = onStatus;
+  }, [onStatus]);
   useEffect(() => {
     const listener = AppState.addEventListener('change', state => setActive(state === 'active'));
     return () => listener.remove();
   }, []);
+  useEffect(() => {
+    const lock = fullscreenActive
+      ? ScreenOrientation.OrientationLock.LANDSCAPE
+      : ScreenOrientation.OrientationLock.PORTRAIT_UP;
+    ScreenOrientation.lockAsync(lock).catch(() => {});
+  }, [fullscreenActive]);
+  useEffect(() => () => {
+    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
+  }, []);
+  // Keep the LiveKit room alive across tab switches; auto-reconnect on return only if disconnected or server URL changed.
+  useEffect(() => {
+    const becameFocused = isFocused && !wasFocusedRef.current;
+    wasFocusedRef.current = isFocused;
+    if (!becameFocused || !active) return;
+    let cancelled = false;
+    void (async () => {
+      let originChanged = false;
+      try {
+        const currentOrigin = await getLivekitOrigin();
+        originChanged = connectedOriginRef.current !== null && currentOrigin !== connectedOriginRef.current;
+      } catch {
+        originChanged = true;
+      }
+      if (!cancelled && (originChanged || statusRef.current === 'disconnected')) {
+        setRevision(v => v + 1);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isFocused, active]);
   useEffect(() => {
     if (!active) return;
     let cancelled = false, busy = false, lastFrames = 0, lastFrameAt = Date.now();
@@ -26,7 +75,14 @@ export function LiveKitViewer({ cameraId, onStatus }: Props) {
     const room = new Room({ adaptiveStream: false, dynacast: false });
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
-    const display = (text: string, status: Status) => { if (!cancelled) { setMessage(text); onStatus(status); } };
+    const display = (text: string, nextStatus: Status) => {
+      if (!cancelled) {
+        statusRef.current = nextStatus;
+        setStatus(nextStatus);
+        setMessage(text);
+        onStatusRef.current(nextStatus);
+      }
+    };
     const select = () => {
       if (cancelled) return;
       const participant = room.remoteParticipants.get('raspberry-camera-ai');
@@ -55,6 +111,7 @@ export function LiveKitViewer({ cameraId, onStatus }: Props) {
       display('Đang kết nối camera…', 'connecting');
       setVideo(undefined);
       try {
+        connectedOriginRef.current = await getLivekitOrigin();
         const session = await livekitRequest<ViewerSession>('viewer-token', user.id, controller.signal, cameraId);
         if (session.cameraId !== cameraId || session.roomName !== 'fallguard-cam01' || session.serverUrl !== 'wss://camera-ai-fl2ul0x1.livekit.cloud' || !session.token || session.expiresAt <= Date.now() / 1000) throw new Error('Thông tin phiên xem không hợp lệ.');
         if (cancelled) return;
@@ -98,17 +155,82 @@ export function LiveKitViewer({ cameraId, onStatus }: Props) {
       clearInterval(statsTimer); clearInterval(accessTimer);
       room.removeAllListeners(); void room.disconnect();
     };
-  }, [active, cameraId, onStatus, revision, user.id]);
-  return <View style={styles.container}>
-    {active && video && <VideoTrack trackRef={video} objectFit="contain" style={styles.video} />}
-    {(!active || message) && <View style={styles.overlay}>
-      <Text style={styles.text}>{active ? message : 'Video tạm dừng khi ứng dụng chạy nền.'}</Text>
-      {active && <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setRevision(v => v + 1)}><Text style={styles.text}>Kết nối lại</Text></TouchableOpacity>}
-    </View>}
-  </View>;
+  }, [active, cameraId, revision, user.id]);
+  const statusLabel = status === 'connected' ? 'TRỰC TIẾP' : status === 'connecting' ? 'ĐANG KẾT NỐI' : 'CHƯA KẾT NỐI';
+  const statusDotColor = status === 'connected' ? '#22C55E' : status === 'connecting' ? '#FBBF24' : '#94A3B8';
+  return <>
+    <View style={styles.container}>
+      {active && video && !fullscreenActive && <VideoTrack trackRef={video} objectFit="contain" style={styles.video} />}
+      {active && video && !fullscreenActive && !message && (
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Xem toàn màn hình quay ngang"
+          style={styles.fullscreenBtn}
+          activeOpacity={0.8}
+          onPress={enterFullscreen}
+        >
+          <Ionicons name="expand-outline" size={20} color="#FFFFFF" />
+        </TouchableOpacity>
+      )}
+      {(!active || message) && <View style={styles.overlay}>
+        <Text style={styles.text}>{active ? message : 'Video tạm dừng khi ứng dụng chạy nền.'}</Text>
+        {active && <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setRevision(v => v + 1)}><Text style={styles.text}>Kết nối lại</Text></TouchableOpacity>}
+      </View>}
+    </View>
+    <Modal
+      visible={fullscreenActive}
+      transparent={false}
+      animationType="fade"
+      statusBarTranslucent
+      supportedOrientations={['landscape', 'landscape-left', 'landscape-right']}
+      onRequestClose={exitFullscreen}
+    >
+      <StatusBar hidden />
+      <View style={styles.fsContainer}>
+        <Pressable style={styles.fsVideoWrap} onPress={() => setShowFsControls(prev => !prev)}>
+          {active && video && <VideoTrack trackRef={video} objectFit="contain" style={styles.video} />}
+        </Pressable>
+        {(!active || !!message) && (
+          <View style={styles.overlay}>
+            <Text style={styles.text}>{active ? message : 'Video tạm dừng khi ứng dụng chạy nền.'}</Text>
+            {active && <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => setRevision(v => v + 1)}><Text style={styles.text}>Kết nối lại</Text></TouchableOpacity>}
+          </View>
+        )}
+        {(showFsControls || !active || !!message) && (
+          <View style={styles.fsTopBar} pointerEvents="box-none">
+            <View style={styles.fsBadge}>
+              <View style={[styles.fsDot, { backgroundColor: statusDotColor }]} />
+              <Text style={styles.fsBadgeText}>{statusLabel} · {cameraId}</Text>
+            </View>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="Thoát toàn màn hình"
+              style={styles.fsExitBtn}
+              activeOpacity={0.8}
+              onPress={exitFullscreen}
+            >
+              <Ionicons name="contract-outline" size={20} color="#FFFFFF" />
+              <Text style={styles.fsExitText}>Thu nhỏ</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
+    </Modal>
+  </>;
 }
 const styles = StyleSheet.create({
   container: { width: '100%', aspectRatio: 4 / 3, backgroundColor: '#081B15', borderRadius: 18, overflow: 'hidden' },
-  video: { flex: 1 }, overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', padding: 20, backgroundColor: '#081B15CC' },
-  text: { color: '#FFFFFF', textAlign: 'center', lineHeight: 22 }, button: { marginTop: 16, padding: 12, backgroundColor: '#235E47', borderRadius: 10 },
+  video: { flex: 1 },
+  overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', padding: 20, backgroundColor: '#081B15CC' },
+  text: { color: '#FFFFFF', textAlign: 'center', lineHeight: 22 },
+  button: { marginTop: 16, paddingHorizontal: 18, paddingVertical: 12, backgroundColor: '#235E47', borderRadius: 10 },
+  fullscreenBtn: { position: 'absolute', right: 12, bottom: 12, width: 44, height: 44, borderRadius: 22, backgroundColor: '#081B15B3', alignItems: 'center', justifyContent: 'center' },
+  fsContainer: { flex: 1, backgroundColor: '#000000' },
+  fsVideoWrap: { flex: 1 },
+  fsTopBar: { position: 'absolute', top: 18, left: 20, right: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  fsBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, backgroundColor: '#00000099' },
+  fsDot: { width: 8, height: 8, borderRadius: 4 },
+  fsBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
+  fsExitBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: '#000000B3' },
+  fsExitText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
 });

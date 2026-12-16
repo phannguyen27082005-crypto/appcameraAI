@@ -2,7 +2,7 @@ import React, { lazy, Suspense, useEffect } from 'react';
 import { ActivityIndicator, NativeModules, StyleSheet, Text, View } from 'react-native';
 
 type Status = 'connecting' | 'connected' | 'disconnected';
-interface Props { cameraId: string; onStatus: (status: Status) => void }
+interface Props { cameraId: string; isFocused?: boolean; onStatus: (status: Status) => void }
 
 // Defer SDK evaluation: its NativeEventEmitter throws during import in Expo Go.
 const NativeViewer = lazy(() => import('./LiveKitViewerNative').then(module => ({ default: module.LiveKitViewer })));

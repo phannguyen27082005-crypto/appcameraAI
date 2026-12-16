@@ -1,4 +1,4 @@
-const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { initializeApp, applicationDefault, cert } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { createLivekitApp, readConfig } = require('./livekit-app');
 const { createAccessService } = require('./camera-access');
@@ -8,8 +8,16 @@ const config = readConfig(process.env);
 if (process.env.FIREBASE_AUTH_EMULATOR_HOST) {
   throw new Error('The viewer token server must verify production Firebase tokens, not emulator tokens.');
 }
+function loadFirebaseCredential() {
+  const inlineJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!inlineJson) return applicationDefault();
+  let parsed;
+  try { parsed = JSON.parse(inlineJson); }
+  catch { throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON must be valid JSON.'); }
+  return cert(parsed);
+}
 const firebase = initializeApp({
-  credential: applicationDefault(),
+  credential: loadFirebaseCredential(),
   projectId: process.env.FIREBASE_PROJECT_ID,
 });
 const rooms = new RoomServiceClient(config.url.replace('wss:', 'https:'), config.apiKey, config.apiSecret);
