@@ -1,0 +1,30 @@
+const { initializeApp, applicationDefault } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { createLivekitApp, readConfig } = require('./livekit-app');
+const { createAccessService } = require('./camera-access');
+const { RoomServiceClient } = require('livekit-server-sdk');
+
+const config = readConfig(process.env);
+if (process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+  throw new Error('The viewer token server must verify production Firebase tokens, not emulator tokens.');
+}
+const firebase = initializeApp({
+  credential: applicationDefault(),
+  projectId: process.env.FIREBASE_PROJECT_ID,
+});
+const rooms = new RoomServiceClient(config.url.replace('wss:', 'https:'), config.apiKey, config.apiSecret);
+const access = createAccessService(firebase, rooms);
+const app = createLivekitApp({ config, access,
+  findUserByEmail: email => getAuth(firebase).getUserByEmail(email),
+  verifyIdToken: (token, checkRevoked) => getAuth(firebase).verifyIdToken(token, checkRevoked) });
+let enforcing = false;
+setInterval(async () => {
+  if (enforcing) return;
+  enforcing = true;
+  try { await access.enforce(); } catch { console.warn('Camera access: session disconnect retry pending'); }
+  finally { enforcing = false; }
+}, 5000).unref();
+const port = Number(process.env.PORT || 5001);
+const server = app.listen(port, '0.0.0.0', () => console.log(`FallGuard LiveKit API listening on port ${port}`));
+server.requestTimeout = 15000;
+server.headersTimeout = 10000;

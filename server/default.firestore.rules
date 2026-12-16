@@ -1,0 +1,15 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Preserves the current deployed rules. Only Admin SDK can manage ACLs.
+    match /users/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      match /pushTokens/{tokenId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+    match /cameraAccess/{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

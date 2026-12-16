@@ -1,0 +1,4 @@
+html, body { margin: 0; width: 100%; height: 100%; background: #000; color: #fff; font: 13px system-ui; overflow: hidden; }
+video { width: 100%; height: 100%; object-fit: contain; }
+#status { position: absolute; inset: 35% 16px auto; text-align: center; background: #000b; padding: 12px; }
+button { position: absolute; top: 50%; left: 25%; width: 50%; min-height: 44px; }

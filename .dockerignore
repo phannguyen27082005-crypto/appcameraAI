@@ -1,0 +1,10 @@
+**
+!package.json
+!package-lock.json
+!server/
+!server/livekit-server.js
+!server/livekit-app.js
+!server/camera-access.js
+!server/viewer/
+!server/viewer/**
+!server/Dockerfile
