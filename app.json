@@ -14,7 +14,8 @@
           "NSAllowsArbitraryLoadsInWebContent": true
         }
       },
-      "bundleIdentifier": "com.fallguard.app"
+      "bundleIdentifier": "com.fallguard.app",
+      "bitcode": false
     },
     "android": {
       "adaptiveIcon": {
@@ -24,7 +25,20 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.fallguard.app"
+      "package": "com.fallguard.app",
+      "googleServicesFile": "./google-services.json",
+      "permissions": [
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CAMERA",
+        "android.permission.INTERNET",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.WAKE_LOCK",
+        "android.permission.BLUETOOTH",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -38,6 +52,17 @@
       "@livekit/react-native-expo-plugin",
       "@config-plugins/react-native-webrtc"
     ],
-    "scheme": "fallguard"
+    "scheme": "fallguard",
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "061ef9c6-044f-49fc-a3ae-623bf9c5cdf8"
+      }
+    },
+    "owner": "nguyen2005"
   }
 }

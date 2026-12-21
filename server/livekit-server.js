@@ -2,6 +2,7 @@ const { initializeApp, applicationDefault, cert } = require('firebase-admin/app'
 const { getAuth } = require('firebase-admin/auth');
 const { createLivekitApp, readConfig } = require('./livekit-app');
 const { createAccessService } = require('./camera-access');
+const { startFallAlertFcmWorker } = require('./fcm-alerter');
 const { RoomServiceClient } = require('livekit-server-sdk');
 
 const config = readConfig(process.env);
@@ -16,10 +17,14 @@ function loadFirebaseCredential() {
   catch { throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON must be valid JSON.'); }
   return cert(parsed);
 }
+const DEFAULT_DATABASE_URL =
+  'https://fall-detection-iot-1be15-default-rtdb.asia-southeast1.firebasedatabase.app';
 const firebase = initializeApp({
   credential: loadFirebaseCredential(),
   projectId: process.env.FIREBASE_PROJECT_ID,
+  databaseURL: process.env.FIREBASE_DATABASE_URL || DEFAULT_DATABASE_URL,
 });
+startFallAlertFcmWorker(firebase);
 const rooms = new RoomServiceClient(config.url.replace('wss:', 'https:'), config.apiKey, config.apiSecret);
 const access = createAccessService(firebase, rooms);
 const app = createLivekitApp({ config, access,

@@ -1,39 +1,94 @@
-import * as Notifications from 'expo-notifications';
-import { getDatabase, ref, onValue } from 'firebase/database';
-// Import biến app Firebase đã khởi tạo từ thư mục src/config của bạn
-import { app } from '../config/firebase'; 
+import { Platform } from 'react-native';
+import {
+  AndroidImportance,
+  AndroidNotificationVisibility,
+  getDevicePushTokenAsync,
+  getPermissionsAsync,
+  requestPermissionsAsync,
+  scheduleNotificationAsync,
+  setNotificationChannelAsync,
+  setNotificationHandler,
+} from 'expo-notifications';
+import { firebaseService } from './firebaseService';
 
-// Cấu hình cho phép hiện banner và phát tiếng kể cả khi đang mở app
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
-});
+export const FALL_ALERT_CHANNEL_ID = 'fall-alerts';
 
-export const startListeningFallAlerts = async () => {
-  const { status } = await Notifications.requestPermissionsAsync();
-  if (status !== 'granted') {
-    console.log('Chưa cấp quyền thông báo');
-    return;
-  }
+let handlerConfigured = false;
 
-  const db = getDatabase(app);
-  const alertRef = ref(db, 'fall_status');
+function configureHandler() {
+  if (handlerConfigured || Platform.OS === 'web') return;
+  handlerConfigured = true;
+  setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+    }),
+  });
+}
 
-  onValue(alertRef, async (snapshot) => {
-    const data = snapshot.val();
-    if (data && data.is_fall === true) {
-      await Notifications.scheduleNotificationAsync({
-        content: {
-          title: 'CẢNH BÁO TÉ NGÃ KHẨN CẤP!',
-          body: `Phát hiện té ngã tại ${data.location || 'Phòng khách'}. Kiểm tra ngay!`,
-          sound: 'default',
-        },
-        trigger: null, // Hiển thị ngay lập tức
+export async function ensureNotificationPermission(): Promise<boolean> {
+  if (Platform.OS === 'web') return false;
+  configureHandler();
+  try {
+    if (Platform.OS === 'android') {
+      await setNotificationChannelAsync(FALL_ALERT_CHANNEL_ID, {
+        name: 'Cảnh báo té ngã khẩn cấp',
+        importance: AndroidImportance.MAX,
+        lockscreenVisibility: AndroidNotificationVisibility.PUBLIC,
+        bypassDnd: true,
+        showBadge: true,
+        enableVibrate: true,
+        vibrationPattern: [0, 350, 200, 350, 200, 500],
+        lightColor: '#EF4444',
+        sound: 'default',
       });
     }
-  });
-};
+    const existing = await getPermissionsAsync();
+    if (existing.status === 'granted') return true;
+    const requested = await requestPermissionsAsync();
+    return requested.status === 'granted';
+  } catch (error) {
+    console.warn('[NOTIF] Không thể xin quyền thông báo:', error);
+    return false;
+  }
+}
+
+export async function showFallLocalNotification(params: {
+  title: string;
+  body: string;
+  eventId: string;
+}): Promise<void> {
+  if (Platform.OS === 'web') return;
+  const granted = await ensureNotificationPermission();
+  if (!granted) return;
+  try {
+    await scheduleNotificationAsync({
+      content: {
+        title: params.title,
+        body: params.body,
+        sound: 'default',
+        data: { eventId: params.eventId },
+      },
+      trigger: Platform.OS === 'android' ? { channelId: FALL_ALERT_CHANNEL_ID } : null,
+    });
+  } catch (error) {
+    console.warn('[NOTIF] Không thể hiển thị thông báo té ngã:', error);
+  }
+}
+
+export async function registerDevicePushToken(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  const granted = await ensureNotificationPermission();
+  if (!granted) return;
+  try {
+    const tokenResult = await getDevicePushTokenAsync();
+    const token = typeof tokenResult.data === 'string' ? tokenResult.data.trim() : '';
+    if (token) {
+      await firebaseService.registerPushToken(token);
+    }
+  } catch (error) {
+    console.warn('[FCM] Bỏ qua đăng ký device push token:', error);
+  }
+}

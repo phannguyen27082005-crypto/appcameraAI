@@ -40,25 +40,34 @@ export interface PythonRealtimeAlert {
 }
 
 export const firebaseService = {
-  // 1. Lắng nghe cảnh báo thời gian thực từ Python AI Backend qua Realtime Database (node "alerts")
-  subscribeToAlerts(onAlert: (alert: PythonRealtimeAlert) => void): () => void {
+  // 1a. Lắng nghe danh sách cảnh báo thời gian thực từ Python AI Backend (đồng bộ cả Lịch sử & Thông báo)
+  subscribeToAlertFeed(
+    onAlerts: (alerts: PythonRealtimeAlert[]) => void,
+    limit: number = 50
+  ): () => void {
     try {
-      const alertsRef = rtdbQuery(rtdbRef(rtdb, 'alerts'), limitToLast(10));
+      const alertsRef = rtdbQuery(rtdbRef(rtdb, 'alerts'), limitToLast(limit));
       const unsubscribe = onValue(
         alertsRef,
         (snapshot) => {
-          if (snapshot.exists()) {
-            const data = snapshot.val();
-            const keys = Object.keys(data);
-            const latestKey = keys[keys.length - 1];
-            const alertData = data[latestKey];
-            if (alertData && !alertData.acknowledged) {
-              onAlert({
-                key: latestKey,
-                ...alertData,
-              });
-            }
+          if (!snapshot.exists()) {
+            onAlerts([]);
+            return;
           }
+          const data = snapshot.val() as Record<string, Partial<PythonRealtimeAlert>>;
+          const list: PythonRealtimeAlert[] = Object.entries(data)
+            .filter(([, value]) => Boolean(value && typeof value === 'object'))
+            .map(([key, value]) => ({
+              key,
+              camera_id: value.camera_id || 'CAM-01',
+              event_type: value.event_type || 'fall_detected',
+              confidence: typeof value.confidence === 'number' ? value.confidence : null,
+              status: value.status || (value.acknowledged ? 'confirmed_safe' : 'pending'),
+              acknowledged: Boolean(value.acknowledged),
+              timestamp: value.timestamp ?? Date.now(),
+            }))
+            .sort((a, b) => Number(b.timestamp || 0) - Number(a.timestamp || 0));
+          onAlerts(list);
         },
         (error) => {
           console.warn('[RTDB] Lỗi kết nối Realtime Database:', error.message);
@@ -69,6 +78,16 @@ export const firebaseService = {
       console.warn('[RTDB] Lỗi khởi tạo subscription:', e);
       return () => {};
     }
+  },
+
+  // 1b. Lắng nghe cảnh báo mới nhất (giữ tương thích)
+  subscribeToAlerts(onAlert: (alert: PythonRealtimeAlert) => void): () => void {
+    return this.subscribeToAlertFeed((alerts) => {
+      const latest = alerts[0];
+      if (latest && !latest.acknowledged) {
+        onAlert(latest);
+      }
+    }, 10);
   },
 
   // 2. Gửi cảnh báo té ngã lên Realtime Database (Đúng chuẩn format Python send_fall_alert)
@@ -109,17 +128,18 @@ export const firebaseService = {
     }
   },
 
-  // 4. Đăng ký FCM Push Token cho thiết bị vào Firestore: users/{OWNER_UID}/pushTokens
+  // 4. Đăng ký FCM Push Token cho thiết bị vào Firestore: users/{uid}/pushTokens
   async registerPushToken(token: string): Promise<boolean> {
     try {
-      const tokenDocRef = doc(db, 'users', OWNER_UID, 'pushTokens', token);
+      const uid = auth.currentUser?.uid || OWNER_UID;
+      const tokenDocRef = doc(db, 'users', uid, 'pushTokens', token);
       await setDoc(tokenDocRef, {
         token: token,
         platform: 'react-native-expo',
         device: 'Mobile App',
         updatedAt: serverTimestamp(),
       });
-      console.log(`[FCM] Đã lưu push token cho user ${OWNER_UID}`);
+      console.log(`[FCM] Đã lưu push token cho user ${uid}`);
       return true;
     } catch (e: any) {
       console.warn('[FCM] Lỗi lưu push token:', e.message);

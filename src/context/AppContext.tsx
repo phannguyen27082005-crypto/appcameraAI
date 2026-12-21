@@ -10,6 +10,11 @@ import {
 } from '../types';
 import { mockUser } from '../mock/mockData';
 import { firebaseService, PythonRealtimeAlert } from '../services/firebaseService';
+import {
+  ensureNotificationPermission,
+  registerDevicePushToken,
+  showFallLocalNotification,
+} from '../services/fallAlertService';
 import { authStorage } from '../services/authStorage';
 import { cameraStorage } from '../services/cameraStorage';
 import { activityStorage } from '../services/activityStorage';
@@ -145,99 +150,146 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setShowCallModal(true);
   }, [user.emergencyContacts]);
 
-  // 1. Tự động lắng nghe cảnh báo thời gian thực từ Python AI Backend qua Firebase Realtime Database
+  const camerasRef = useRef<CameraDevice[]>([]);
+  const activeCameraRef = useRef<CameraDevice | null>(null);
+  useEffect(() => {
+    camerasRef.current = cameras;
+    activeCameraRef.current = activeCamera;
+  }, [cameras, activeCamera]);
+
+  // Đăng ký quyền thông báo & FCM token sau khi đăng nhập
   useEffect(() => {
     if (!isAuthenticated) return;
-    const unsubscribe = firebaseService.subscribeToAlerts((alert: PythonRealtimeAlert) => {
-      console.log('[APP] Nhận cảnh báo thật từ Firebase Python:', alert);
+    void ensureNotificationPermission();
+    void registerDevicePushToken();
+  }, [isAuthenticated, user.id]);
 
-      const alertKey = alert.key || `alert_${Date.now()}`;
-      if (seenAlerts.current.has(alertKey)) return;
-      seenAlerts.current.add(alertKey);
-      setActiveRealtimeAlertKey(alertKey);
-
-
-      const now = eventDate(alert.timestamp);
-      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
-        now.getMinutes()
-      ).padStart(2, '0')} · Vừa xong`;
-
-      const targetCam = cameras.find((c) => c.id === alert.camera_id) || activeCamera;
-      const roomName = targetCam ? targetCam.room : alert.camera_id;
-      const confidencePct = typeof alert.confidence === 'number' ? Math.round(Math.max(0, Math.min(1, alert.confidence)) * 100) : 0;
-
-      const newEvent: AlertEvent = {
-        id: alertKey,
-        type: 'fall',
-        title: `Phát hiện té ngã (${alert.camera_id})`,
-        location: roomName,
-        room: roomName,
-        timestamp: timeStr,
-        rawDate: now.toISOString(),
-        dateGroup: 'Hôm nay',
-        status: 'pending',
-        statusLabel: 'Chờ xác nhận',
-        confidencePercent: confidencePct,
-        clipDurationSeconds: 15,
-        notes: `Tín hiệu gửi từ Camera AI IoT (${alert.camera_id}).`,
+  // 1. Đồng bộ toàn bộ cảnh báo té ngã từ Firebase Realtime Database (node "alerts") vào Lịch sử & Thông báo
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let initialSync = true;
+    const unsubscribe = firebaseService.subscribeToAlertFeed((alerts: PythonRealtimeAlert[]) => {
+      const toStatus = (alert: PythonRealtimeAlert): { status: AlertEvent['status']; statusLabel: string } => {
+        if (alert.status === 'false_alarm') return { status: 'false_alarm', statusLabel: 'Cảnh báo nhầm' };
+        if (alert.acknowledged || alert.status === 'confirmed_safe') return { status: 'confirmed_safe', statusLabel: 'Đã xác nhận an toàn' };
+        return { status: 'pending', statusLabel: 'Chờ xác nhận' };
       };
 
-      const newNotif: AppNotification = {
-        id: `notif_${alertKey}`,
-        type: 'fall_alert',
-        title: '🚨 CẢNH BÁO TÉ NGÃ TỪ AI CAMERA!',
-        description: `Camera ${alert.camera_id} (${roomName}) phát hiện té ngã. Độ tin cậy: ${confidencePct}%.`,
-        timestamp: timeStr,
-        rawDate: now.toISOString(),
-        dateGroup: 'Hôm nay',
-        isRead: false,
-        priority: 'urgent',
-        relatedEventId: alertKey,
-      };
+      const incomingEvents: AlertEvent[] = [];
+      const incomingNotifs: AppNotification[] = [];
+      const newlyTriggered: { key: string; alert: PythonRealtimeAlert; roomName: string; confidencePct: number }[] = [];
 
-      setEvents((prev) => {
-        if (prev.some((e) => e.id === alertKey)) return prev;
-        return [newEvent, ...prev];
-      });
+      for (const alert of alerts) {
+        const alertKey = alert.key || `alert_${alert.timestamp}`;
+        const now = eventDate(alert.timestamp);
+        const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
+          now.getMinutes()
+        ).padStart(2, '0')}`;
+        const targetCam = camerasRef.current.find((c) => c.id === alert.camera_id) || activeCameraRef.current;
+        const roomName = targetCam ? targetCam.room : alert.camera_id;
+        const confidencePct =
+          typeof alert.confidence === 'number'
+            ? Math.round(Math.max(0, Math.min(1, alert.confidence)) * 100)
+            : 0;
+        const { status, statusLabel } = toStatus(alert);
 
-      setNotifications((prev) => {
-        if (prev.some((n) => n.id === newNotif.id)) return prev;
-        return [newNotif, ...prev];
-      });
+        incomingEvents.push({
+          id: alertKey,
+          type: 'fall',
+          title: `Phát hiện té ngã (${alert.camera_id})`,
+          location: roomName,
+          room: roomName,
+          timestamp: timeStr,
+          rawDate: now.toISOString(),
+          dateGroup: 'Hôm nay',
+          status,
+          statusLabel,
+          confidencePercent: confidencePct,
+          clipDurationSeconds: 15,
+          notes: `Tín hiệu gửi từ Camera AI IoT (${alert.camera_id}).`,
+        });
 
-      // Hiển thị hộp thoại khẩn cấp
-      Alert.alert(
-        '🚨 CẢNH BÁO TÉ NGÃ TỪ AI CAMERA!',
-        `Camera ${alert.camera_id} (${roomName}) phát hiện té ngã.\nĐộ tin cậy: ${confidencePct}%\nHãy kiểm tra ngay!`,
-        [
-          {
-            text: 'Tôi an toàn (Xác nhận)',
-            style: 'cancel',
-            onPress: () => {
+        incomingNotifs.push({
+          id: `notif_${alertKey}`,
+          type: 'fall_alert',
+          title: '🚨 CẢNH BÁO TÉ NGÃ TỪ AI CAMERA!',
+          description: `Camera ${alert.camera_id} (${roomName}) phát hiện té ngã. Độ tin cậy: ${confidencePct}%.`,
+          timestamp: timeStr,
+          rawDate: now.toISOString(),
+          dateGroup: 'Hôm nay',
+          isRead: status !== 'pending',
+          priority: 'urgent',
+          relatedEventId: alertKey,
+        });
 
-              verifyEvent(alertKey, true);
+        const isRecent = Date.now() - now.getTime() < 5 * 60 * 1000;
+        const isNewUnseen = !seenAlerts.current.has(alertKey);
+        seenAlerts.current.add(alertKey);
+        if (isNewUnseen && status === 'pending' && (!initialSync || isRecent)) {
+          newlyTriggered.push({ key: alertKey, alert, roomName, confidencePct });
+        }
+      }
+
+      initialSync = false;
+
+      if (incomingEvents.length > 0) {
+        setEvents((prev) => {
+          const incomingMap = new Map(incomingEvents.map((e) => [e.id, e]));
+          const preserved = prev.filter((e) => !incomingMap.has(e.id));
+          return [...incomingEvents, ...preserved].sort(
+            (a, b) => new Date(b.rawDate).getTime() - new Date(a.rawDate).getTime()
+          );
+        });
+
+        setNotifications((prev) => {
+          const prevReadMap = new Map(prev.map((n) => [n.id, n.isRead]));
+          const mergedIncoming = incomingNotifs.map((n) => ({
+            ...n,
+            isRead: n.isRead || Boolean(prevReadMap.get(n.id)),
+          }));
+          const incomingIds = new Set(mergedIncoming.map((n) => n.id));
+          const preserved = prev.filter((n) => !incomingIds.has(n.id));
+          return [...mergedIncoming, ...preserved].sort(
+            (a, b) => (b.rawDate ? new Date(b.rawDate).getTime() : 0) - (a.rawDate ? new Date(a.rawDate).getTime() : 0)
+          );
+        });
+      }
+
+      const newest = newlyTriggered[0];
+      if (newest) {
+        setActiveRealtimeAlertKey(newest.key);
+        void showFallLocalNotification({
+          title: '🚨 CẢNH BÁO TÉ NGÃ KHẨN CẤP!',
+          body: `Camera ${newest.alert.camera_id} (${newest.roomName}) phát hiện té ngã (${newest.confidencePct}%). Kiểm tra ngay!`,
+          eventId: newest.key,
+        });
+        Alert.alert(
+          '🚨 CẢNH BÁO TÉ NGÃ TỪ AI CAMERA!',
+          `Camera ${newest.alert.camera_id} (${newest.roomName}) phát hiện té ngã.\nĐộ tin cậy: ${newest.confidencePct}%\nHãy kiểm tra ngay!`,
+          [
+            {
+              text: 'Tôi an toàn (Xác nhận)',
+              style: 'cancel',
+              onPress: () => verifyEvent(newest.key, true),
             },
-          },
-          {
-            text: 'Báo động nhầm',
-            onPress: () => {
-
-              verifyEvent(alertKey, false);
+            {
+              text: 'Báo động nhầm',
+              onPress: () => verifyEvent(newest.key, false),
             },
-          },
-          {
-            text: 'Gọi người thân ngay',
-            style: 'destructive',
-            onPress: () => triggerEmergencyCall(),
-          },
-        ]
-      );
+            {
+              text: 'Gọi người thân ngay',
+              style: 'destructive',
+              onPress: () => triggerEmergencyCall(),
+            },
+          ]
+        );
+      }
     });
 
     return () => {
       unsubscribe();
     };
-  }, [cameras, activeCamera, isAuthenticated, triggerEmergencyCall, verifyEvent]);
+  }, [isAuthenticated, triggerEmergencyCall, verifyEvent]);
 
   // Đăng nhập người dùng thực tế
   const loginUser = async (email: string, pass: string): Promise<UserProfile> => {
