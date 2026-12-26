@@ -45,12 +45,22 @@
     },
     "plugins": [
       "expo-font",
-      "expo-notifications",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "./assets/sounds/fall_alarm.wav"
+          ],
+          "defaultChannel": "fall-alerts-alarm-v1",
+          "color": "#D34032"
+        }
+      ],
       "expo-screen-orientation",
       "expo-router",
       "expo-status-bar",
       "@livekit/react-native-expo-plugin",
-      "@config-plugins/react-native-webrtc"
+      "@config-plugins/react-native-webrtc",
+      "./plugins/withShortCmakePath"
     ],
     "scheme": "fallguard",
     "extra": {

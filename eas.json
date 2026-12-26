@@ -13,9 +13,11 @@
     },
     "preview": {
       "distribution": "internal",
+      "environment": "preview",
       "node": "24.12.0",
       "android": {
-        "buildType": "apk"
+        "buildType": "apk",
+        "credentialsSource": "local"
       }
     },
     "production": {

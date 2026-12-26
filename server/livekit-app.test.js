@@ -66,7 +66,27 @@ test('signed-in user without camera permission is denied, including forged UID i
 
 test('unknown camera cannot be used to mint arbitrary room tokens', async t => {
   const { request } = await fixture(t);
-  assert.equal((await request('valid', { cameraId: 'CAM-02' })).status, 404);
+  for (const invalid of ['CAM-00', 'CAM-11', 'attacker-room', '']) {
+    assert.equal((await request('valid', { cameraId: invalid })).status, 404);
+  }
+});
+
+test('all ten household cameras CAM-01..CAM-10 mint receive-only tokens scoped to their own room', async t => {
+  const { request } = await fixture(t);
+  for (let i = 1; i <= 10; i++) {
+    const suffix = String(i).padStart(2, '0');
+    const cameraId = `CAM-${suffix}`;
+    const expectedRoom = `fallguard-cam${suffix}`;
+    const response = await request('valid', { cameraId, roomName: 'attacker-room', canPublish: true });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.cameraId, cameraId);
+    assert.equal(data.roomName, expectedRoom);
+    const claims = await new TokenVerifier(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET).verify(data.token);
+    assert.equal(claims.video.room, expectedRoom);
+    assert.equal(claims.video.canSubscribe, true);
+    assert.equal(claims.video.canPublish, false);
+  }
 });
 
 test('authorized token has valid signature, fixed room, 120-second lifetime and receive-only grants', async t => {
@@ -94,7 +114,8 @@ test('authorized token has valid signature, fixed room, 120-second lifetime and 
 test('camera discovery is authenticated and only lists granted cameras', async t => {
   const { base } = await fixture(t);
   assert.equal((await fetch(`${base}/api/livekit/cameras`)).status, 401);
-  for (const [token, expected] of [['valid', ['CAM-01']], ['other', []]]) {
+  const expectedTen = Array.from({ length: 10 }, (_, i) => `CAM-${String(i + 1).padStart(2, '0')}`);
+  for (const [token, expected] of [['valid', expectedTen], ['other', []]]) {
     const response = await fetch(`${base}/api/livekit/cameras`, { headers: { Authorization: `Bearer ${token}` } });
     assert.deepEqual((await response.json()).cameras.map(camera => camera.id), expected);
   }
@@ -162,7 +183,7 @@ test('share invites require authentication, owner creation, and a valid one-time
   const created = await post('valid', create);
   assert.equal(created.status, 200);
   assert.match((await created.json()).token, /^[A-Za-z0-9_-]{43}$/);
-  assert.equal((await post('valid', { ...create, cameraId: 'CAM-02' })).status, 404);
+  assert.equal((await post('valid', { ...create, cameraId: 'CAM-11' })).status, 404);
 
   const redeemed = await post('other', { cameraId: 'CAM', action: 'redeem', code: '2345-6789ab' });
   assert.equal(redeemed.status, 200);

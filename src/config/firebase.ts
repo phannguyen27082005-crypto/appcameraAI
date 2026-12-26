@@ -12,15 +12,13 @@ import { getDatabase, Database } from 'firebase/database';
 export const DATABASE_URL =
   'https://fall-detection-iot-1be15-default-rtdb.asia-southeast1.firebasedatabase.app';
 
-export const OWNER_UID = 'TJ59FRLP6OalXiY7GnLCdXaqyg83';
-
 export const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyDemoFallbackKeyForFallGuardAI2026',
   authDomain: 'fall-detection-iot-1be15.firebaseapp.com',
   databaseURL: DATABASE_URL,
   projectId: 'fall-detection-iot-1be15',
   storageBucket: 'fall-detection-iot-1be15.appspot.com',
-  messagingSenderId: '109283746501',
+  messagingSenderId: '93187447057',
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID || '1:109283746501:web:fallguard-app',
 };
 

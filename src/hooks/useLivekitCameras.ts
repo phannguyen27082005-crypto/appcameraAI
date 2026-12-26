@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../config/firebase';
-import { livekitApiUrl, livekitRequest } from '../services/livekitService';
+import { livekitRequest } from '../services/livekitService';
 import { CameraDevice } from '../types';
 
 export function useLivekitCameras(uid: string, revision = 0) {
   const [result, setResult] = useState<{ uid: string; cameras: CameraDevice[]; error: string } | null>(null);
   useEffect(() => {
-    if (!livekitApiUrl) return;
     let request: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {

@@ -5,6 +5,7 @@ const SHARE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const SHARE_CODE_LENGTH = 10;
 const SHARE_INVITE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PENDING_SHARE_INVITES = 50;
+const CAMERA_ROOMS = Array.from({ length: 10 }, (_, index) => `fallguard-cam${String(index + 1).padStart(2, '0')}`);
 
 function hashSecret(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -150,18 +151,33 @@ function createAccessService(firebase, roomClient, database) {
       return { ok: true, disconnectPending };
     },
     async enforce() {
-      let participants;
-      try { participants = await roomClient.listParticipants('fallguard-cam01'); }
-      catch (error) { if (error.code === 'not_found' || error.status === 404) return; throw error; }
-      if (!participants.some(participant => participant.identity.startsWith('fg|'))) return;
-      const record = await read();
-      await Promise.all(participants.map(async participant => {
-        const parts = participant.identity.split('|');
-        if (parts[0] !== 'fg') return; // Camera publisher is never managed as a viewer.
-        const uid = Buffer.from(parts[1] || '', 'base64url').toString();
-        const access = permission(record, uid);
-        if (!access || String(access.revision) !== parts[2]) await roomClient.removeParticipant('fallguard-cam01', participant.identity);
-      }));
+      let roomNames = ['fallguard-cam01'];
+      if (typeof roomClient.listRooms === 'function') {
+        const activeRooms = await roomClient.listRooms(CAMERA_ROOMS);
+        roomNames = activeRooms
+          .filter(room => room && room.name && (room.numParticipants === undefined || room.numParticipants > 0))
+          .map(room => room.name);
+        if (roomNames.length === 0) return;
+      }
+      let cachedRecord;
+      const getRecord = async () => {
+        if (cachedRecord === undefined) cachedRecord = await read();
+        return cachedRecord;
+      };
+      for (const roomName of roomNames) {
+        let participants;
+        try { participants = await roomClient.listParticipants(roomName); }
+        catch (error) { if (error.code === 'not_found' || error.status === 404) continue; throw error; }
+        if (!participants.some(participant => participant.identity.startsWith('fg|'))) continue;
+        const record = await getRecord();
+        await Promise.all(participants.map(async participant => {
+          const parts = participant.identity.split('|');
+          if (parts[0] !== 'fg') return; // Camera publisher is never managed as a viewer.
+          const uid = Buffer.from(parts[1] || '', 'base64url').toString();
+          const access = permission(record, uid);
+          if (!access || String(access.revision) !== parts[2]) await roomClient.removeParticipant(roomName, participant.identity);
+        }));
+      }
     },
   };
   return service;

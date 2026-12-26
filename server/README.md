@@ -8,6 +8,40 @@ Camera: xem trực tiếp và gọi người thân. Tài khoản: chủ camera c
 
 Đăng nhập/đăng ký chỉ chấp nhận Firebase thật; lỗi Firebase không còn tạo phiên đăng nhập cục bộ hay UID giả. Không lưu mật khẩu đăng ký mới vào AsyncStorage. Tài khoản cũ chỉ từng tồn tại trên thiết bị cần đăng ký Firebase.
 
+Màn Camera hiển thị 10 vị trí CAM-01 đến CAM-10 và cho phép bấm vào bất kỳ camera nào để mở trình xem trực tiếp LiveKit tương ứng (`fallguard-cam01`..`fallguard-cam10`, publisher `raspberry-camera-ai` hoặc `raspberry-camera-ai-XX`, track `fallguard-camera`). Hiện chỉ CAM-01 có camera thật đang phát; CAM-02 đến CAM-10 ở trạng thái chờ thiết bị kết nối, khi có publisher sẽ hiển thị video trực tiếp ngay.
+
+## Chẩn đoán push té ngã trên Android
+
+- `app.json` dùng package `com.fallguard.app`; `google-services.json` có cả client cũ `com.example.fall_guard_app` và client khớp `com.fallguard.app`. Android Google Services plugin chọn client theo package nên không cần xóa client cũ. `firebase.ts` phải dùng sender ID `93187447057` của project này.
+- Kênh thông báo khẩn cấp mới là `fall-alerts-alarm-v1` dùng âm thanh `./assets/sounds/fall_alarm.wav` (`AudioUsage.ALARM`, rung liên hồi). Thay đổi âm thanh custom cần build lại APK/Development Build để đóng gói vào Android `res/raw`.
+- Người dùng phải đăng nhập, cấp quyền Android notifications và đăng ký FCM token. Màn Thông báo trong development build có nút **Kiểm tra và đăng ký lại FCM** và các nút thử chuông/thông báo nền sau 5 giây.
+- Raspberry Pi gửi cảnh báo RTDB `/alerts` và push trực tiếp tới token trong `users/{OWNER_UID}/pushTokens`; đường gửi này chỉ gửi cho tài khoản chủ. Token của tài khoản Firebase khác cần backend worker bên dưới và phải có quyền camera active.
+- `livekit-server.js` cũng chạy FCM worker cho chủ sở hữu và thành viên đang active. Lệnh `npm run server` chỉ chạy API mock cũ; lệnh đó không chạy worker. Dùng `npm run dev:livekit` hoặc `npm run server:livekit` với Firebase Admin credentials hợp lệ.
+- Log `[FCM]` trên Pi/backend sẽ chỉ ra khi không tìm thấy token hoặc Firebase từ chối gửi. Khi app mở, listener RTDB còn có thể hiện cảnh báo cục bộ; thông báo khi app chạy nền/đóng cần ít nhất một luồng FCM phía máy chủ hoạt động.
+
+## Cập nhật 16/12/2026: kết nối LiveKit và APK chạy thử
+
+- Đã kiểm tra LiveKit thật: room `fallguard-cam01`, publisher `raspberry-camera-ai`, track `fallguard-camera`; nhận và giải mã 10 frame 640×480 bằng Python RTC SDK trên máy tính. Chưa dùng kết quả này để kết luận APK đã hiển thị video trên điện thoại.
+- Pi của người dùng đang chạy Raspberry Pi OS ARM64 và camera CSI/Picamera2 đã publish. Không chạy thêm một publisher cùng identity hoặc mở camera bằng script OpenCV cũ vì có thể ngắt phiên đang hoạt động.
+- Backend được chạy trên máy Windows tại cổng 5001. Quick Tunnel của Cloudflare trả URL không phân giải được DNS khi kiểm tra; dùng localhost.run làm tunnel HTTPS thử nghiệm thay thế. API vẫn yêu cầu Firebase ID token và kiểm tra quyền; video đi qua LiveKit, không qua HTTP tunnel.
+- Màn Camera có **Cài đặt kết nối**: nhập HTTPS origin, kiểm tra `/health` không gửi token, rồi lưu trên thiết bị. Chỉ dùng địa chỉ máy chủ tin cậy; sau khi lưu app gửi thông tin xác thực Firebase tới origin đã chọn. Trở lại Camera sẽ tạo phiên xem mới. Kiểm tra health thành công không chứng minh camera đang phát hoặc người dùng có quyền.
+
+Chạy trên Windows từ thư mục dự án (cần `server/.env`, Node và OpenSSH):
+
+```powershell
+npm run dev:livekit
+```
+
+Lệnh khởi động backend/tunnel ẩn, kiểm tra HTTPS rồi cập nhật **chỉ** `EXPO_PUBLIC_LIVEKIT_API_URL` trong `.env.local`. Log, PID và URL được lưu trong `.local/` (không đưa vào Git/EAS). Chạy lại sẽ dùng phiên tunnel còn hoạt động. Nếu tunnel đổi URL, nhập URL mới vào **Cài đặt kết nối** trên APK mới; APK cũ chưa có màn này cần cài lại một lần. Dịch vụ miễn phí có thể đổi tên miền và giới hạn tốc độ; máy tính phải bật và có mạng. Đây không phải cấu hình vận hành 24/7.
+
+Cloudflare vẫn là tùy chọn nếu DNS của Quick Tunnel hoạt động:
+
+```powershell
+powershell -NoProfile -File scripts/start-livekit-demo.ps1 -Provider Cloudflare -CloudflaredPath C:\tools\cloudflared.exe
+```
+
+Project EAS đã liên kết là `@nguyen2005/fallguard`. Profile `preview` lấy ba biến public từ môi trường EAS `preview` (không lấy `.env.local`). Profile này dùng `credentials.json` cục bộ trỏ tới keystore thử nghiệm trong `.local/` để giữ chữ ký của APK local trước đó. Hai tệp này bị ignore; máy khác cần được cấp signing credentials hợp lệ trước khi build. Không dùng khóa thử nghiệm này cho bản production. Profile production không đổi.
+
 ## Trạng thái kiểm tra thực tế ngày 11/12/2026
 
 - Đã đọc Firestore mặc định: collection hiện có là `users`; rules triển khai cho phép user đọc hồ sơ riêng và quản lý pushTokens của chính mình, các đường dẫn khác mặc định bị từ chối.

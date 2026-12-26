@@ -6,12 +6,12 @@ import { registerGlobals, VideoTrack } from '@livekit/react-native';
 import { Room, RoomEvent, RemoteVideoTrack, RemoteTrackPublication, RemoteParticipant, Track } from 'livekit-client';
 import { useApp } from '../context/AppContext';
 import { getLivekitOrigin, livekitRequest, ViewerSession } from '../services/livekitService';
-import { isCameraVideo, playbackProgress } from '../utils/cameraPlayback';
+import { expectedRoomForCamera, isCameraVideo, playbackProgress } from '../utils/cameraPlayback';
 registerGlobals();
 type Status = 'connecting' | 'connected' | 'disconnected';
-interface Props { cameraId: string; isFocused?: boolean; onStatus: (status: Status) => void }
+interface Props { cameraId: string; isFocused?: boolean; activeAlertText?: string | null; onStatus: (status: Status) => void }
 type VideoRef = { participant: RemoteParticipant; publication: RemoteTrackPublication; source: Track.Source };
-export function LiveKitViewer({ cameraId, isFocused = true, onStatus }: Props) {
+export function LiveKitViewer({ cameraId, isFocused = true, activeAlertText = null, onStatus }: Props) {
   const { user } = useApp();
   const [active, setActive] = useState(AppState.currentState === 'active');
   const [revision, setRevision] = useState(0);
@@ -85,8 +85,18 @@ export function LiveKitViewer({ cameraId, isFocused = true, onStatus }: Props) {
     };
     const select = () => {
       if (cancelled) return;
-      const participant = room.remoteParticipants.get('raspberry-camera-ai');
-      const publication = [...(participant?.videoTrackPublications.values() || [])].find(p => isCameraVideo(participant!.identity, p.trackName, p.kind));
+      let participant: RemoteParticipant | undefined;
+      let publication: RemoteTrackPublication | undefined;
+      for (const remote of room.remoteParticipants.values()) {
+        const match = [...remote.videoTrackPublications.values()].find(p =>
+          isCameraVideo(remote.identity, p.trackName, p.kind, cameraId)
+        );
+        if (match) {
+          participant = remote;
+          publication = match;
+          break;
+        }
+      }
       for (const remote of room.remoteParticipants.values()) {
         for (const pub of remote.trackPublications.values()) pub.setSubscribed(remote === participant && pub === publication);
       }
@@ -97,7 +107,12 @@ export function LiveKitViewer({ cameraId, isFocused = true, onStatus }: Props) {
         setVideo({ participant, publication, source: publication.source });
       } else {
         currentTrack = undefined; setVideo(undefined);
-        display(publication ? 'Đang chờ hình ảnh camera…' : 'Camera đang ngoại tuyến hoặc chưa phát video.', publication ? 'connecting' : 'disconnected');
+        display(
+          publication
+            ? 'Đang chờ hình ảnh camera…'
+            : `${cameraId} chưa có thiết bị phát video. Bật camera rồi bấm Kết nối lại.`,
+          publication ? 'connecting' : 'disconnected',
+        );
       }
     };
     room.on(RoomEvent.TrackPublished, select).on(RoomEvent.TrackSubscribed, select)
@@ -111,9 +126,11 @@ export function LiveKitViewer({ cameraId, isFocused = true, onStatus }: Props) {
       display('Đang kết nối camera…', 'connecting');
       setVideo(undefined);
       try {
+        const expectedRoom = expectedRoomForCamera(cameraId);
+        if (!expectedRoom) throw new Error('Mã camera không hợp lệ.');
         connectedOriginRef.current = await getLivekitOrigin();
         const session = await livekitRequest<ViewerSession>('viewer-token', user.id, controller.signal, cameraId);
-        if (session.cameraId !== cameraId || session.roomName !== 'fallguard-cam01' || session.serverUrl !== 'wss://camera-ai-fl2ul0x1.livekit.cloud' || !session.token || session.expiresAt <= Date.now() / 1000) throw new Error('Thông tin phiên xem không hợp lệ.');
+        if (session.cameraId !== cameraId || session.roomName !== expectedRoom || session.serverUrl !== 'wss://camera-ai-fl2ul0x1.livekit.cloud' || !session.token || session.expiresAt <= Date.now() / 1000) throw new Error('Thông tin phiên xem không hợp lệ.');
         if (cancelled) return;
         await room.connect(session.serverUrl, session.token, { autoSubscribe: false, peerConnectionTimeout: 15000, websocketTimeout: 15000 });
         if (cancelled) { await room.disconnect(); return; }
@@ -161,6 +178,12 @@ export function LiveKitViewer({ cameraId, isFocused = true, onStatus }: Props) {
   return <>
     <View style={styles.container}>
       {active && video && !fullscreenActive && <VideoTrack trackRef={video} objectFit="contain" style={styles.video} />}
+      {!!activeAlertText && !fullscreenActive && (
+        <View style={styles.inlineAlertBanner}>
+          <Ionicons name="warning" size={16} color="#FFFFFF" />
+          <Text style={styles.inlineAlertText} numberOfLines={2}>{activeAlertText}</Text>
+        </View>
+      )}
       {active && video && !fullscreenActive && !message && (
         <TouchableOpacity
           accessibilityRole="button"
@@ -214,6 +237,12 @@ export function LiveKitViewer({ cameraId, isFocused = true, onStatus }: Props) {
             </TouchableOpacity>
           </View>
         )}
+        {!!activeAlertText && (
+          <View style={styles.fsAlertBanner}>
+            <Ionicons name="warning" size={18} color="#FFFFFF" />
+            <Text style={styles.fsAlertText}>{activeAlertText}</Text>
+          </View>
+        )}
       </View>
     </Modal>
   </>;
@@ -233,4 +262,8 @@ const styles = StyleSheet.create({
   fsBadgeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', letterSpacing: 0.4 },
   fsExitBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14, borderRadius: 22, backgroundColor: '#000000B3' },
   fsExitText: { color: '#FFFFFF', fontSize: 13, fontWeight: '600' },
+  inlineAlertBanner: { position: 'absolute', top: 10, left: 10, right: 10, zIndex: 10, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12, backgroundColor: '#DC2626E6' },
+  inlineAlertText: { flex: 1, color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  fsAlertBanner: { position: 'absolute', bottom: 20, left: 24, right: 24, zIndex: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 14, backgroundColor: '#DC2626F0' },
+  fsAlertText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800', textAlign: 'center' },
 });

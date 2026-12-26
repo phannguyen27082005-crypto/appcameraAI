@@ -45,3 +45,11 @@ server/*service-account*.json
 
 # Local Expo QR screenshots
 /qr-expo*.png
+
+# Local development services and tools
+/.local/
+/credentials.json
+/google-services.json
+/.vs/
+/__pycache__/
+*.pyc

@@ -41,6 +41,7 @@ export type EventType = 'fall' | 'suspect_fall' | 'system' | 'recovery';
 
 export interface AlertEvent {
   id: string;
+  cameraId?: string;
   type: EventType;
   title: string;
   location: string;

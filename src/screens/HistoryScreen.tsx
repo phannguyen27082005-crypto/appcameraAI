@@ -20,7 +20,7 @@ export const HistoryScreen: React.FC = () => {
   const selectedDateRange = days === null ? 'Tất cả thời gian' : days === 1 ? 'Hôm nay' : `${days} ngày gần nhất`;
   const periodEvents = events.filter(event => withinDays(event.rawDate, days));
 
-  const filterTabs = [
+  const filterTabs: { key: 'all' | 'fall' | 'system'; label: string }[] = [
     { key: 'all', label: 'Tất cả' },
     { key: 'fall', label: 'Té ngã' },
     { key: 'system', label: 'Hệ thống' },
@@ -117,6 +117,7 @@ export const HistoryScreen: React.FC = () => {
       {/* Top Header */}
       <View style={styles.header}>
         <View>
+          <Text style={styles.headerEyebrow}>NHẬT KÝ AN TOÀN</Text>
           <Text style={styles.headerTitle}>Lịch sử</Text>
           <Text style={styles.headerSubtitle}>Xem lại các sự kiện đã được ghi nhận</Text>
         </View>
@@ -126,8 +127,8 @@ export const HistoryScreen: React.FC = () => {
           onPress={() =>
             Alert.alert(
               'Bộ lọc sự kiện',
-              `Tổng sự kiện: ${events.length}\nChưa xử lý: ${pendingCount}\nĐã xác nhận: ${
-                events.length - pendingCount
+              `Tổng sự kiện: ${periodEvents.length}\nChưa xử lý: ${pendingCount}\nĐã xác nhận: ${
+                periodEvents.length - pendingCount
               }`
             )
           }
@@ -149,7 +150,7 @@ export const HistoryScreen: React.FC = () => {
               <TouchableOpacity
                 key={tab.key}
                 style={[styles.filterPill, isActive && styles.filterPillActive]}
-                onPress={() => setActiveFilter(tab.key as any)}
+                onPress={() => setActiveFilter(tab.key)}
                 activeOpacity={0.75}
               >
                 <Text
@@ -248,29 +249,36 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   header: {
-    paddingTop: 20,
+    paddingTop: 18,
     paddingHorizontal: 20,
-    paddingBottom: 14,
+    paddingBottom: 16,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     backgroundColor: colors.background,
   },
+  headerEyebrow: {
+    color: colors.primary,
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1.2,
+    marginBottom: 4,
+  },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 27,
     fontWeight: '800',
     color: colors.textPrimary,
-    letterSpacing: -0.3,
+    letterSpacing: -0.6,
   },
   headerSubtitle: {
-    fontSize: 13,
+    fontSize: 12,
     color: colors.textSecondary,
-    marginTop: 2,
+    marginTop: 4,
   },
   filterBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 15,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: colors.cardBorder,
@@ -286,16 +294,16 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   filterPill: {
-    paddingVertical: 7,
+    paddingVertical: 9,
     paddingHorizontal: 16,
-    borderRadius: 20,
+    borderRadius: 13,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: colors.cardBorder,
     marginRight: 8,
   },
   filterPillActive: {
-    backgroundColor: colors.primarySurface,
+    backgroundColor: colors.primary,
     borderColor: colors.primary,
   },
   filterPillText: {
@@ -304,7 +312,7 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
   },
   filterPillTextActive: {
-    color: colors.primary,
+    color: colors.white,
     fontWeight: '700',
   },
   dateSelector: {
@@ -314,7 +322,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: colors.cardBorder,
-    borderRadius: 14,
+    borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
     marginBottom: 16,
@@ -334,8 +342,8 @@ const styles = StyleSheet.create({
   metricCard: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
+    borderRadius: 18,
+    padding: 17,
     borderWidth: 1,
     borderColor: colors.cardBorder,
   },
@@ -359,15 +367,15 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   groupHeaderTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: colors.textSecondary,
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.textPrimary,
   },
   eventCard: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    borderRadius: 18,
     padding: 14,
     borderWidth: 1,
     borderColor: colors.cardBorder,
@@ -380,7 +388,7 @@ const styles = StyleSheet.create({
   eventIconBox: {
     width: 38,
     height: 38,
-    borderRadius: 10,
+    borderRadius: 13,
     backgroundColor: colors.alertRedSurface,
     alignItems: 'center',
     justifyContent: 'center',

@@ -8,6 +8,7 @@ import {
   Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 import { colors } from '../theme/colors';
 import { useApp } from '../context/AppContext';
 import { EmergencyContactsModal } from '../components/EmergencyContactsModal';
@@ -52,6 +53,7 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
     <View style={styles.container}>
       {/* Top Header */}
       <View style={styles.header}>
+        <Text style={styles.headerEyebrow}>CÀI ĐẶT CÁ NHÂN</Text>
         <Text style={styles.headerTitle}>Tài khoản</Text>
         <Text style={styles.headerSubtitle}>Thông tin cá nhân, liên hệ và quyền truy cập</Text>
       </View>
@@ -104,6 +106,23 @@ export const AccountScreen: React.FC<AccountScreenProps> = ({
         </View>
 
         <Text style={styles.sectionHeader}>QUYỀN TRUY CẬP CAMERA</Text>
+        <View style={styles.menuGroup}>
+          <TouchableOpacity
+            style={styles.menuItem}
+            onPress={() => router.push('/camera-server')}
+            accessibilityRole="button"
+            activeOpacity={0.7}
+          >
+            <View style={[styles.menuIconCircle, { backgroundColor: colors.primarySurface }]}>
+              <Ionicons name="server-outline" size={19} color={colors.primary} />
+            </View>
+            <View style={styles.menuTextGroup}>
+              <Text style={styles.menuTitle}>Địa chỉ máy chủ Camera</Text>
+              <Text style={styles.menuSubtitle}>Cập nhật URL backend LiveKit khi đổi tunnel/domain</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </TouchableOpacity>
+        </View>
         <CameraAccessPanel onChanged={() => {}} />
 
         {/* Logout Button */}
@@ -145,29 +164,36 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
   },
   header: {
-    paddingTop: 20,
+    paddingTop: 18,
     paddingHorizontal: 20,
-    paddingBottom: 14,
+    paddingBottom: 16,
     backgroundColor: colors.background,
   },
+  headerEyebrow: {
+    color: colors.primary,
+    fontSize: 9,
+    fontWeight: '900',
+    letterSpacing: 1.2,
+    marginBottom: 4,
+  },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 27,
     fontWeight: '800',
     color: colors.textPrimary,
-    letterSpacing: -0.3,
+    letterSpacing: -0.6,
   },
   headerSubtitle: {
-    fontSize: 13,
+    fontSize: 12,
     color: colors.textSecondary,
-    marginTop: 2,
+    marginTop: 4,
   },
   scrollContent: {
     paddingHorizontal: 20,
     paddingBottom: 24,
   },
   profileCard: {
-    backgroundColor: colors.primary,
-    borderRadius: 18,
+    backgroundColor: colors.primaryDark,
+    borderRadius: 22,
     padding: 20,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -177,7 +203,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.2,
     shadowRadius: 8,
-    elevation: 3,
+    elevation: 4,
   },
   profileInfo: {
     flex: 1,
@@ -213,16 +239,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   sectionHeader: {
-    fontSize: 12,
-    fontWeight: '700',
+    fontSize: 9,
+    fontWeight: '900',
     color: colors.textMuted,
-    letterSpacing: 0.8,
+    letterSpacing: 1.1,
     marginBottom: 10,
     marginLeft: 4,
   },
   menuGroup: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.cardBorder,
     marginBottom: 20,
@@ -277,7 +303,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
     borderColor: '#FBD8D3',
-    borderRadius: 14,
+    borderRadius: 16,
     paddingVertical: 13,
     marginBottom: 16,
   },

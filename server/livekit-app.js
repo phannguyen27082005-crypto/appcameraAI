@@ -4,10 +4,18 @@ const path = require('node:path');
 const { AccessToken } = require('livekit-server-sdk');
 const { AccessError } = require('./camera-access');
 
-const CAMERA_ID = 'CAM-01';
-const CAMERA_ALIASES = new Set([CAMERA_ID, 'CAM']);
-const ROOM_NAME = 'fallguard-cam01';
+const CAMERAS = Array.from({ length: 10 }, (_, index) => {
+  const suffix = String(index + 1).padStart(2, '0');
+  return { id: `CAM-${suffix}`, roomName: `fallguard-cam${suffix}` };
+});
+const CAMERA_BY_ID = new Map(CAMERAS.map(camera => [camera.id, camera]));
+CAMERA_BY_ID.set('CAM', CAMERAS[0]);
 const TOKEN_TTL_SECONDS = 120;
+
+function resolveCamera(rawCameraId) {
+  if (typeof rawCameraId !== 'string') return null;
+  return CAMERA_BY_ID.get(rawCameraId.trim().toUpperCase()) || null;
+}
 
 function readConfig(env) {
   for (const name of ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'FIREBASE_PROJECT_ID']) {
@@ -62,12 +70,12 @@ function createLivekitApp({ config, verifyIdToken, access, findUserByEmail }) {
   });
 
   app.get('/api/livekit/cameras', async (req, res) => {
-    res.json({ cameras: await access.canView(req.viewerUid) ? [{ id: CAMERA_ID, roomName: ROOM_NAME }] : [] });
+    res.json({ cameras: await access.canView(req.viewerUid) ? CAMERAS : [] });
   });
 
   app.get('/api/livekit/access', async (req, res) => res.json(await access.status(req.viewerUid)));
   app.post('/api/livekit/access', async (req, res) => {
-    if (!CAMERA_ALIASES.has(req.body?.cameraId)) return res.status(404).json({ error: 'CAMERA_NOT_FOUND' });
+    if (!resolveCamera(req.body?.cameraId)) return res.status(404).json({ error: 'CAMERA_NOT_FOUND' });
     const { action } = req.body;
     if (!['request','invite','approve','reject','revoke','accept','decline'].includes(action)) return res.status(400).json({ error: 'INVALID_ACTION' });
     let target = req.body.targetUid;
@@ -86,7 +94,7 @@ function createLivekitApp({ config, verifyIdToken, access, findUserByEmail }) {
 
   const shareRedemptions = new Map();
   app.post('/api/livekit/share-invites', async (req, res) => {
-    if (!CAMERA_ALIASES.has(req.body?.cameraId)) return res.status(404).json({ error: 'CAMERA_NOT_FOUND' });
+    if (!resolveCamera(req.body?.cameraId)) return res.status(404).json({ error: 'CAMERA_NOT_FOUND' });
     if (req.body?.action === 'create') {
       return res.json(await access.createShareInvite(req.viewerUid));
     }
@@ -115,7 +123,8 @@ function createLivekitApp({ config, verifyIdToken, access, findUserByEmail }) {
 
   const issuance = new Map();
   app.post('/api/livekit/viewer-token', async (req, res) => {
-    if (!CAMERA_ALIASES.has(req.body?.cameraId)) return res.status(404).json({ error: 'CAMERA_NOT_FOUND' });
+    const targetCamera = resolveCamera(req.body?.cameraId);
+    if (!targetCamera) return res.status(404).json({ error: 'CAMERA_NOT_FOUND' });
     const identity = await access.issueIdentity(req.viewerUid);
     const now = Date.now();
     const recent = (issuance.get(req.viewerUid) || []).filter(time => now - time < 60000);
@@ -130,12 +139,12 @@ function createLivekitApp({ config, verifyIdToken, access, findUserByEmail }) {
         ttl: TOKEN_TTL_SECONDS,
       });
       token.addGrant({
-        roomJoin: true, room: ROOM_NAME, canSubscribe: true,
+        roomJoin: true, room: targetCamera.roomName, canSubscribe: true,
         canPublish: false, canPublishData: false, canUpdateOwnMetadata: false,
         roomAdmin: false, roomCreate: false, roomList: false, roomRecord: false,
       });
       res.json({ token: await token.toJwt(), serverUrl: config.url, cameraId: req.body.cameraId,
-        roomName: ROOM_NAME, expiresAt: Math.floor(now / 1000) + TOKEN_TTL_SECONDS });
+        roomName: targetCamera.roomName, expiresAt: Math.floor(now / 1000) + TOKEN_TTL_SECONDS });
     } catch {
       res.status(503).json({ error: 'TOKEN_SERVICE_UNAVAILABLE' });
     }

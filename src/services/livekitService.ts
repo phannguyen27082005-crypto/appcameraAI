@@ -1,15 +1,40 @@
 import { auth } from '../config/firebase';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { expectedRoomForCamera } from '../utils/cameraPlayback';
 
 export const livekitApiUrl = (process.env.EXPO_PUBLIC_LIVEKIT_API_URL || '').replace(/\/+$/, '');
-// Both IDs refer to the same physical camera and server-side ACL.
-export const supportsLivekit = (cameraId?: string) => cameraId === 'CAM' || cameraId === 'CAM-01';
+// Supports CAM (legacy alias for CAM-01) and CAM-01..CAM-10.
+export const supportsLivekit = (cameraId?: string) => expectedRoomForCamera(cameraId) !== null;
 
-export function requireLivekitOrigin() {
-  const url = new URL(livekitApiUrl);
+const SERVER_STORAGE_KEY = 'fallguard_camera_server_v1';
+
+export function requireLivekitOrigin(value = livekitApiUrl) {
+  let url: URL;
+  try { url = new URL(value.trim()); }
+  catch { throw new Error('Chưa cấu hình máy chủ camera. Cần cập nhật địa chỉ kết nối trong ứng dụng.'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
     throw new Error('EXPO_PUBLIC_LIVEKIT_API_URL phải là địa chỉ HTTPS gốc của backend.');
   }
   return url.origin;
+}
+
+export async function getLivekitOrigin() {
+  return requireLivekitOrigin(await AsyncStorage.getItem(SERVER_STORAGE_KEY) ?? livekitApiUrl);
+}
+
+// The connection check is public: never send Firebase credentials to an unconfirmed URL.
+export async function saveLivekitOrigin(value: string, signal: AbortSignal) {
+  const origin = requireLivekitOrigin(value);
+  let response: Response;
+  try { response = await fetch(`${origin}/health`, { signal, redirect: 'error' }); }
+  catch { throw new Error(signal.aborted ? 'Kiểm tra kết nối đã bị hủy hoặc quá hạn.' : 'Không kết nối được địa chỉ này. Kiểm tra máy chủ rồi thử lại.'); }
+  if (!response.ok || (response.url && new URL(response.url).origin !== origin)) throw new Error('Địa chỉ này chưa sẵn sàng. Chưa thay đổi cài đặt.');
+  let health: { status?: string; service?: string } | null;
+  try { health = await response.json(); }
+  catch { throw new Error('Địa chỉ này không phải máy chủ FallGuard.'); }
+  if (health?.status !== 'ok' || health.service !== 'fallguard-livekit') throw new Error('Địa chỉ này không phải máy chủ FallGuard.');
+  if (signal.aborted) throw new Error('Kiểm tra kết nối đã bị hủy hoặc quá hạn.');
+  await AsyncStorage.setItem(SERVER_STORAGE_KEY, origin);
 }
 
 export interface ViewerSession {
@@ -30,18 +55,24 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 export async function livekitRequest<T>(path: string, uid: string, signal: AbortSignal, cameraId?: string, payload?: Record<string, string>): Promise<T> {
-  const origin = requireLivekitOrigin();
+  const origin = await abortable(getLivekitOrigin(), signal);
   const user = auth.currentUser;
   if (!user || user.uid !== uid) throw new Error('Hãy đăng xuất và đăng nhập bằng tài khoản Firebase thật để xem camera.');
   for (let attempt = 0; attempt < 2; attempt++) {
     const idToken = await abortable(user.getIdToken(attempt > 0), signal);
     if (signal.aborted || auth.currentUser?.uid !== uid) throw new Error('Phiên đăng nhập đã thay đổi.');
-    const response = await fetch(`${origin}/api/livekit/${path}`, {
-      method: cameraId ? 'POST' : 'GET',
-      headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
-      body: cameraId ? JSON.stringify({ ...payload, cameraId }) : undefined,
-      signal,
-    });
+    let response: Response;
+    try {
+      response = await fetch(`${origin}/api/livekit/${path}`, {
+        method: cameraId ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
+        body: cameraId ? JSON.stringify({ ...payload, cameraId }) : undefined,
+        signal,
+      });
+    } catch {
+      if (signal.aborted) throw new Error('Kết nối đã bị hủy hoặc quá hạn.');
+      throw new Error('Không liên lạc được với máy chủ camera. Kiểm tra mạng; nếu vẫn lỗi, chủ camera cần kiểm tra máy chủ hoặc cập nhật địa chỉ kết nối.');
+    }
     if (response.status === 401 && attempt === 0) continue;
     if (!response.ok) {
       const messages: Record<number, string> = {
@@ -55,7 +86,12 @@ export async function livekitRequest<T>(path: string, uid: string, signal: Abort
       };
       throw new Error(messages[response.status] || 'Backend chưa sẵn sàng. Kiểm tra cấu hình server.');
     }
-    const data: T = await response.json();
+    let data: T;
+    try { data = await response.json(); }
+    catch {
+      if (signal.aborted) throw new Error('Kết nối đã bị hủy hoặc quá hạn.');
+      throw new Error('Máy chủ camera trả về dữ liệu không hợp lệ. Chủ camera cần kiểm tra lại địa chỉ kết nối.');
+    }
     if (signal.aborted || auth.currentUser?.uid !== uid) throw new Error('Phiên đăng nhập đã thay đổi.');
     return data;
   }

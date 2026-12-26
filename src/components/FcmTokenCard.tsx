@@ -1,83 +1,103 @@
 import React, { useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import {
+  registerDevicePushToken,
+  scheduleTestFallAlarmNotification,
+  stopFallVibration,
+} from '../services/fallAlertService';
 import { colors } from '../theme/colors';
 
 export function FcmTokenCard() {
-  const [token, setToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [vibrating, setVibrating] = useState(false);
   const pending = useRef(false);
 
-  const getToken = async () => {
+  const register = async () => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
-    setToken('');
     setMessage('');
     try {
-      const Notifications = await import('expo-notifications');
-      // Android 13 requires a channel before requesting notification permission.
-      await Notifications.setNotificationChannelAsync('default', {
-        name: 'Thông báo',
-        importance: Notifications.AndroidImportance.HIGH,
-      });
-      let permission = await Notifications.getPermissionsAsync();
-      if (!permission.granted && permission.canAskAgain) {
-        permission = await Notifications.requestPermissionsAsync();
-      }
-      if (!permission.granted) {
-        setMessage('Hãy bật quyền thông báo cho app trong Cài đặt điện thoại rồi thử lại.');
-        return;
-      }
-      // On Android this is an FCM token; on iOS it would be an APNs token.
-      const result = await Notifications.getDevicePushTokenAsync();
-      if (result.type !== 'android' || typeof result.data !== 'string' || !result.data) {
-        throw new Error('Thiết bị không trả về FCM token hợp lệ.');
-      }
-      setToken(result.data);
+      const result = await registerDevicePushToken();
+      setMessage(result.message);
     } catch (error) {
-      setMessage(
-        'Không lấy được token. Cần bản build Android riêng có cấu hình google-services.json; Expo Go không hỗ trợ. Kiểm tra kết nối mạng rồi thử lại.\n' +
-        (error instanceof Error ? error.message : String(error)),
-      );
+      setMessage(error instanceof Error ? error.message : 'Không đăng ký được FCM. Hãy thử lại.');
     } finally {
       pending.current = false;
       setBusy(false);
     }
   };
 
-  const copyToken = async () => {
+  const triggerTest = async (delaySeconds: number) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setMessage('');
     try {
-      await Clipboard.setStringAsync(token);
-      setMessage('Đã sao chép token. Dán vào FCM registration token trong Firebase để gửi thử.');
-    } catch {
-      setMessage('Không sao chép được. Nhấn giữ chuỗi token để sao chép thủ công.');
+      const result = await scheduleTestFallAlarmNotification(delaySeconds);
+      if (result.ok && delaySeconds <= 0) setVibrating(true);
+      setMessage(result.message);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Không thể thử chuông báo động.');
+    } finally {
+      pending.current = false;
+      setBusy(false);
     }
+  };
+
+  const handleStopVibration = () => {
+    stopFallVibration();
+    setVibrating(false);
   };
 
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>FCM Registration Token</Text>
+      <Text style={styles.title}>Thông báo nền FCM & Chuông báo động</Text>
       <Text style={styles.description}>
         {Platform.OS === 'android'
-          ? 'Lấy token của thiết bị này để gửi thông báo thử từ Firebase.'
-          : 'Tính năng lấy FCM token này chỉ hỗ trợ bản app Android.'}
+          ? 'Kênh báo động khẩn cấp sử dụng âm lượng Alarm, còi cảnh báo riêng và rung liên hồi ngay cả khi chạy nền hoặc khóa màn hình (cần bản APK mới).'
+          : 'Đăng ký nhận thông báo FCM hiện được cấu hình cho Android.'}
       </Text>
       {Platform.OS === 'android' && (
-        <TouchableOpacity accessibilityRole="button" disabled={busy}
-          accessibilityState={{ disabled: busy, busy }}
-          style={[styles.button, busy && styles.disabled]} onPress={getToken}>
-          <Text style={styles.buttonText}>{busy ? 'Đang lấy token…' : 'Lấy FCM token'}</Text>
-        </TouchableOpacity>
-      )}
-      {!!token && (
-        <>
-          <Text selectable style={styles.token}>{token}</Text>
-          <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={copyToken}>
-            <Text style={styles.buttonText}>Sao chép token</Text>
+        <View style={styles.actions}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            disabled={busy}
+            accessibilityState={{ disabled: busy, busy }}
+            style={[styles.button, busy && styles.disabled]}
+            onPress={() => void register()}
+          >
+            <Text style={styles.buttonText}>{busy ? 'Đang kiểm tra…' : 'Kiểm tra và đăng ký lại FCM'}</Text>
           </TouchableOpacity>
-        </>
+          <View style={styles.row}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              disabled={busy}
+              style={[styles.secondaryButton, busy && styles.disabled]}
+              onPress={() => void triggerTest(0)}
+            >
+              <Text style={styles.secondaryButtonText}>Thử chuông & rung ngay</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              accessibilityRole="button"
+              disabled={busy}
+              style={[styles.secondaryButton, busy && styles.disabled]}
+              onPress={() => void triggerTest(5)}
+            >
+              <Text style={styles.secondaryButtonText}>Thử nền sau 5 giây</Text>
+            </TouchableOpacity>
+          </View>
+          {vibrating && (
+            <TouchableOpacity
+              accessibilityRole="button"
+              style={styles.stopButton}
+              onPress={handleStopVibration}
+            >
+              <Text style={styles.stopButtonText}>Tắt rung thử nghiệm</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       )}
       {!!message && <Text accessibilityLiveRegion="polite" style={styles.description}>{message}</Text>}
     </View>
@@ -88,8 +108,13 @@ const styles = StyleSheet.create({
   card: { padding: 16, borderRadius: 16, backgroundColor: '#FFFFFF', marginBottom: 16, gap: 12 },
   title: { fontSize: 16, fontWeight: '700', color: colors.textPrimary },
   description: { fontSize: 13, lineHeight: 20, color: colors.textSecondary },
-  button: { minHeight: 44, padding: 12, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center' },
+  actions: { gap: 8 },
+  row: { flexDirection: 'row', gap: 8 },
+  button: { minHeight: 44, padding: 12, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   buttonText: { color: '#FFFFFF', fontWeight: '600' },
+  secondaryButton: { flex: 1, minHeight: 44, padding: 10, borderRadius: 10, backgroundColor: colors.alertRedSurface, borderWidth: 1, borderColor: colors.alertRedBorder, alignItems: 'center', justifyContent: 'center' },
+  secondaryButtonText: { color: colors.alertRed, fontWeight: '700', fontSize: 12, textAlign: 'center' },
+  stopButton: { minHeight: 40, padding: 10, borderRadius: 10, backgroundColor: '#1E293B', alignItems: 'center', justifyContent: 'center' },
+  stopButtonText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
   disabled: { opacity: 0.5 },
-  token: { fontSize: 12, lineHeight: 18, color: colors.textPrimary },
 });

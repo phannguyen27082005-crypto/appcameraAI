@@ -21,7 +21,7 @@ import {
   query as rtdbQuery,
   limitToLast,
 } from 'firebase/database';
-import { auth, db, rtdb, OWNER_UID } from '../config/firebase';
+import { auth, db, rtdb } from '../config/firebase';
 import { authStorage } from './authStorage';
 import {
   UserProfile,
@@ -131,7 +131,8 @@ export const firebaseService = {
   // 4. Đăng ký FCM Push Token cho thiết bị vào Firestore: users/{uid}/pushTokens
   async registerPushToken(token: string): Promise<boolean> {
     try {
-      const uid = auth.currentUser?.uid || OWNER_UID;
+      const uid = auth.currentUser?.uid;
+      if (!uid) throw new Error('Cần đăng nhập Firebase trước khi đăng ký nhận thông báo.');
       const tokenDocRef = doc(db, 'users', uid, 'pushTokens', token);
       await setDoc(tokenDocRef, {
         token: token,

@@ -2,12 +2,21 @@ const { getDatabase } = require('firebase-admin/database');
 const { getFirestore } = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 
-const FALL_ALERT_CHANNEL_ID = 'fall-alerts';
+const FALL_ALERT_CHANNEL_ID = 'fall-alerts-alarm-v1';
+const FALL_ALERT_SOUND = 'fall_alarm';
+const FALL_ALERT_VIBRATION_MS = [0, 450, 150, 450, 150, 700, 150, 450, 150, 700];
 const CAMERA_ACCESS_DOC = 'cameraAccess/CAM';
 const INVALID_TOKEN_CODES = new Set([
   'messaging/registration-token-not-registered',
   'messaging/invalid-registration-token',
 ]);
+
+function normalizeCameraId(raw) {
+  const value = String(raw || '').trim().toUpperCase();
+  if (!value || value === 'CAM') return 'CAM-01';
+  const match = /^(?:CAMERA|CAM)[_-]?0?([1-9]|10)$/.exec(value);
+  return match ? `CAM-${match[1].padStart(2, '0')}` : value;
+}
 
 function normalizeTimestampMs(raw) {
   const value = Number(raw);
@@ -24,9 +33,10 @@ async function collectAuthorizedTokens(db) {
       uids.add(data.ownerUid.trim());
     }
     const members = data.members && typeof data.members === 'object' ? data.members : {};
-    for (const [uid, member] of Object.entries(members)) {
+    for (const [key, member] of Object.entries(members)) {
       if (member && member.status === 'active') {
-        uids.add(uid);
+        const memberUid = typeof member.uid === 'string' && member.uid.trim() ? member.uid.trim() : key;
+        uids.add(memberUid);
       }
     }
   }
@@ -47,7 +57,7 @@ async function collectAuthorizedTokens(db) {
 }
 
 function buildFallFcmMessage(alertKey, alert, tokens) {
-  const cameraId = String(alert.camera_id || alert.cameraId || 'CAM-01');
+  const cameraId = normalizeCameraId(alert.camera_id || alert.cameraId || 'CAM-01');
   const confidence = typeof alert.confidence === 'number'
     ? ` (${Math.round(Math.max(0, Math.min(1, alert.confidence)) * 100)}%)`
     : '';
@@ -61,6 +71,7 @@ function buildFallFcmMessage(alertKey, alert, tokens) {
     },
     data: {
       alertId: String(alertKey || ''),
+      eventId: String(alertKey || ''),
       cameraId,
       type: 'fall_alert',
     },
@@ -69,11 +80,14 @@ function buildFallFcmMessage(alertKey, alert, tokens) {
       ttl: 120 * 1000,
       notification: {
         channelId: FALL_ALERT_CHANNEL_ID,
-        sound: 'default',
+        sound: FALL_ALERT_SOUND,
+        tag: alertKey ? `fall_${String(alertKey)}` : undefined,
+        color: '#D34032',
         visibility: 'public',
         priority: 'max',
-        defaultSound: true,
-        defaultVibrateTimings: true,
+        defaultSound: false,
+        defaultVibrateTimings: false,
+        vibrateTimingsMillis: FALL_ALERT_VIBRATION_MS,
       },
     },
     apns: {
@@ -82,8 +96,9 @@ function buildFallFcmMessage(alertKey, alert, tokens) {
       },
       payload: {
         aps: {
-          sound: 'default',
+          sound: `${FALL_ALERT_SOUND}.wav`,
           'content-available': 1,
+          'interruption-level': 'time-sensitive',
         },
       },
     },
@@ -107,8 +122,8 @@ function startFallAlertFcmWorker(firebase) {
     if (!alert || typeof alert !== 'object' || alert.acknowledged) return;
 
     const eventTimeMs = normalizeTimestampMs(alert.timestamp);
-    // Skip historical backlog on server boot; only push fresh live alerts.
-    if (eventTimeMs < startedAt - 60_000) return;
+    // Skip historical backlog on server boot; allow a 2-minute clock skew window.
+    if (eventTimeMs < startedAt - 120_000) return;
 
     try {
       const entries = await collectAuthorizedTokens(db);
@@ -128,11 +143,19 @@ function startFallAlertFcmWorker(firebase) {
       );
 
       const cleanup = [];
+      const failureCounts = new Map();
       response.responses.forEach((result, index) => {
-        if (!result.success && result.error && INVALID_TOKEN_CODES.has(result.error.code)) {
-          cleanup.push(entries[index].ref.delete().catch(() => {}));
+        if (!result.success) {
+          const code = result.error?.code || 'unknown';
+          failureCounts.set(code, (failureCounts.get(code) || 0) + 1);
+          if (INVALID_TOKEN_CODES.has(code)) {
+            cleanup.push(entries[index].ref.delete().catch(() => {}));
+          }
         }
       });
+      if (failureCounts.size > 0) {
+        console.warn(`[FCM] Alert ${key}: lỗi gửi theo mã Firebase: ${JSON.stringify(Object.fromEntries(failureCounts))}`);
+      }
       if (cleanup.length > 0) await Promise.all(cleanup);
     } catch (error) {
       console.warn(`[FCM] Lỗi gửi push alert ${key}:`, error instanceof Error ? error.message : error);
@@ -151,6 +174,8 @@ function startFallAlertFcmWorker(firebase) {
 
 module.exports = {
   FALL_ALERT_CHANNEL_ID,
+  normalizeCameraId,
+  collectAuthorizedTokens,
   buildFallFcmMessage,
   startFallAlertFcmWorker,
 };

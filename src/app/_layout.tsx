@@ -18,7 +18,9 @@ function Navigation() {
         </Stack.Protected>
         <Stack.Protected guard={isAuthenticated}>
           <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="camera/[cameraId]" />
           <Stack.Screen name="connect-device" />
+          <Stack.Screen name="camera-server" />
         </Stack.Protected>
         <Stack.Screen name="share/[token]" />
       </Stack>

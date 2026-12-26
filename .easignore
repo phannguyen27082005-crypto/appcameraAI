@@ -48,3 +48,5 @@ server/
 qr-*.png
 tests/
 .git/
+/.local/
+/credentials.json

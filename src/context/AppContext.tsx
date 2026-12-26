@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { Alert, Linking } from 'react-native';
+import { Alert, Linking, Platform } from 'react-native';
+import { router } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import {
   UserProfile,
   EmergencyContact,
@@ -11,9 +13,11 @@ import {
 import { mockUser } from '../mock/mockData';
 import { firebaseService, PythonRealtimeAlert } from '../services/firebaseService';
 import {
-  ensureNotificationPermission,
+  extractAlertCameraId,
   registerDevicePushToken,
   showFallLocalNotification,
+  startContinuousFallVibration,
+  stopFallVibration,
 } from '../services/fallAlertService';
 import { authStorage } from '../services/authStorage';
 import { cameraStorage } from '../services/cameraStorage';
@@ -127,6 +131,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [isAuthenticated, user.id]);
 
   const verifyEvent = useCallback(async (eventId: string, isSafe: boolean) => {
+    stopFallVibration();
     const status = isSafe ? 'confirmed_safe' : 'false_alarm';
     const statusLabel = isSafe ? 'Đã xác nhận an toàn' : 'Cảnh báo nhầm';
     if (!eventId.startsWith('demo_')) {
@@ -160,9 +165,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Đăng ký quyền thông báo & FCM token sau khi đăng nhập
   useEffect(() => {
     if (!isAuthenticated) return;
-    void ensureNotificationPermission();
-    void registerDevicePushToken();
+    void registerDevicePushToken().then(result => {
+      if (result.success) console.info('[FCM] Đã đăng ký nhận thông báo.');
+      else console.warn(`[FCM] ${result.message}`);
+    });
   }, [isAuthenticated, user.id]);
+
+  const handledNotificationRef = useRef<string | null>(null);
+  const handleOpenedNotification = useCallback((response: Notifications.NotificationResponse | null) => {
+    if (!response || !isAuthenticated) return;
+    const responseId = response.notification.request.identifier;
+    if (handledNotificationRef.current === responseId) return;
+    handledNotificationRef.current = responseId;
+    stopFallVibration();
+    const data = response.notification.request.content.data as Record<string, unknown> | undefined;
+    const eventId = typeof data?.eventId === 'string' ? data.eventId : undefined;
+    if (eventId) {
+      setNotifications(prev => prev.map(n => n.relatedEventId === eventId ? { ...n, isRead: true } : n));
+    }
+    const camId = extractAlertCameraId(data);
+    if (camId) {
+      router.push({ pathname: '/camera/[cameraId]', params: { cameraId: camId } });
+    } else if (data?.type === 'fall_alert') {
+      router.push('/(tabs)/history');
+    }
+    Notifications.clearLastNotificationResponse();
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || Platform.OS === 'web') return;
+    const initial = Notifications.getLastNotificationResponse();
+    const timer = initial ? setTimeout(() => handleOpenedNotification(initial), 0) : null;
+    const receivedSub = Notifications.addNotificationReceivedListener(notification => {
+      const data = notification.request.content.data as Record<string, unknown> | undefined;
+      if (data?.type === 'fall_alert' && !data?.isTest) {
+        startContinuousFallVibration();
+      }
+    });
+    const responseSub = Notifications.addNotificationResponseReceivedListener(handleOpenedNotification);
+    return () => {
+      if (timer) clearTimeout(timer);
+      receivedSub.remove();
+      responseSub.remove();
+    };
+  }, [isAuthenticated, handleOpenedNotification]);
 
   // 1. Đồng bộ toàn bộ cảnh báo té ngã từ Firebase Realtime Database (node "alerts") vào Lịch sử & Thông báo
   useEffect(() => {
@@ -185,8 +231,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(
           now.getMinutes()
         ).padStart(2, '0')}`;
-        const targetCam = camerasRef.current.find((c) => c.id === alert.camera_id) || activeCameraRef.current;
-        const roomName = targetCam ? targetCam.room : alert.camera_id;
+        const normalizedCamId = extractAlertCameraId({ cameraId: alert.camera_id }) || alert.camera_id.trim().toUpperCase();
+        const targetCam = camerasRef.current.find((c) => c.id === normalizedCamId || c.id === alert.camera_id) || activeCameraRef.current;
+        const roomName = targetCam ? targetCam.room : (normalizedCamId === 'CAM-01' ? 'Phòng khách' : normalizedCamId);
         const confidencePct =
           typeof alert.confidence === 'number'
             ? Math.round(Math.max(0, Math.min(1, alert.confidence)) * 100)
@@ -195,8 +242,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         incomingEvents.push({
           id: alertKey,
+          cameraId: normalizedCamId,
           type: 'fall',
-          title: `Phát hiện té ngã (${alert.camera_id})`,
+          title: `Phát hiện té ngã (${normalizedCamId})`,
           location: roomName,
           room: roomName,
           timestamp: timeStr,
@@ -257,29 +305,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const newest = newlyTriggered[0];
       if (newest) {
+        const targetCameraId = extractAlertCameraId({ cameraId: newest.alert.camera_id }) || 'CAM-01';
         setActiveRealtimeAlertKey(newest.key);
+        startContinuousFallVibration();
         void showFallLocalNotification({
           title: '🚨 CẢNH BÁO TÉ NGÃ KHẨN CẤP!',
-          body: `Camera ${newest.alert.camera_id} (${newest.roomName}) phát hiện té ngã (${newest.confidencePct}%). Kiểm tra ngay!`,
+          body: `Camera ${targetCameraId} (${newest.roomName}) phát hiện té ngã (${newest.confidencePct}%). Kiểm tra ngay!`,
           eventId: newest.key,
+          cameraId: targetCameraId,
         });
         Alert.alert(
           '🚨 CẢNH BÁO TÉ NGÃ TỪ AI CAMERA!',
-          `Camera ${newest.alert.camera_id} (${newest.roomName}) phát hiện té ngã.\nĐộ tin cậy: ${newest.confidencePct}%\nHãy kiểm tra ngay!`,
+          `Camera ${targetCameraId} (${newest.roomName}) phát hiện té ngã.\nĐộ tin cậy: ${newest.confidencePct}%\nHãy kiểm tra ngay!`,
           [
             {
-              text: 'Tôi an toàn (Xác nhận)',
+              text: 'Tôi an toàn',
               style: 'cancel',
               onPress: () => verifyEvent(newest.key, true),
             },
             {
-              text: 'Báo động nhầm',
-              onPress: () => verifyEvent(newest.key, false),
+              text: 'Xem camera ngay',
+              onPress: () => {
+                stopFallVibration();
+                router.push({ pathname: '/camera/[cameraId]', params: { cameraId: targetCameraId } });
+              },
             },
             {
-              text: 'Gọi người thân ngay',
+              text: 'Gọi người thân',
               style: 'destructive',
-              onPress: () => triggerEmergencyCall(),
+              onPress: () => {
+                stopFallVibration();
+                triggerEmergencyCall();
+              },
             },
           ]
         );
@@ -328,6 +385,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Đăng xuất
   const logoutUser = async () => {
+    stopFallVibration();
     await activityStorage.save(user.id, { events, notifications });
     await firebaseService.logout();
     setIsAuthenticated(false);

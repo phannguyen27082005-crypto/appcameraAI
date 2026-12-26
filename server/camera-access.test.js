@@ -137,3 +137,61 @@ test('share links grant the first recipient and do not reset an existing active 
     { status: 409 },
   );
 });
+
+test('enforce scans active rooms across CAM-01..CAM-10 and builds alarm FCM payload', async () => {
+  const { buildFallFcmMessage, FALL_ALERT_CHANNEL_ID } = require('./fcm-alerter');
+  let record = transition(fresh(), 'owner', 'invite', 'guest');
+  record = transition(record, 'guest', 'accept');
+  const revision = permission(record, 'guest').revision;
+  const encoded = Buffer.from('guest').toString('base64url');
+  const staleCam02 = `fg|${encoded}|${revision - 1}|cam2`;
+  const removed = [];
+  let dbReads = 0;
+  const rooms = {
+    listRooms: async () => [{ name: 'fallguard-cam02', numParticipants: 2 }, { name: 'fallguard-cam03', numParticipants: 0 }],
+    listParticipants: async (room) => room === 'fallguard-cam02' ? [{ identity: staleCam02 }, { identity: 'raspberry-camera-ai' }] : [],
+    removeParticipant: async (room, id) => removed.push({ room, id }),
+  };
+  const database = { doc: () => ({ get: async () => { dbReads++; return { data: () => record }; } }) };
+  const service = createAccessService(null, rooms, database);
+  await service.enforce();
+  assert.deepEqual(removed, [{ room: 'fallguard-cam02', id: staleCam02 }]);
+  assert.equal(dbReads, 1);
+
+  const msg = buildFallFcmMessage('alert_99', { camera_id: 'camera_03', confidence: 0.95 }, ['tok-1']);
+  assert.equal(FALL_ALERT_CHANNEL_ID, 'fall-alerts-alarm-v1');
+  assert.equal(msg.data.cameraId, 'CAM-03');
+  assert.equal(msg.android.notification.channelId, 'fall-alerts-alarm-v1');
+  assert.equal(msg.android.notification.sound, 'fall_alarm');
+  assert.equal(msg.android.notification.defaultSound, false);
+  assert.equal(msg.android.notification.defaultVibrateTimings, false);
+  assert.ok(Array.isArray(msg.android.notification.vibrateTimingsMillis));
+  assert.equal(msg.android.notification.tag, 'fall_alert_99');
+
+  const { collectAuthorizedTokens } = require('./fcm-alerter');
+  const fakeDb = {
+    doc: (path) => ({
+      get: async () => path === 'cameraAccess/CAM'
+        ? {
+            exists: true,
+            data: () => ({
+              ownerUid: 'owner-uid',
+              members: {
+                [Buffer.from('viewer-uid').toString('base64url')]: { uid: 'viewer-uid', status: 'active' },
+                [Buffer.from('revoked-uid').toString('base64url')]: { uid: 'revoked-uid', status: 'revoked' },
+              },
+            }),
+          }
+        : { exists: false },
+    }),
+    collection: (path) => ({
+      get: async () => {
+        if (path === 'users/owner-uid/pushTokens') return { docs: [{ data: () => ({ token: 'tok-owner' }), ref: {} }] };
+        if (path === 'users/viewer-uid/pushTokens') return { docs: [{ data: () => ({ token: 'tok-viewer' }), ref: {} }] };
+        return { docs: [] };
+      },
+    }),
+  };
+  const entries = await collectAuthorizedTokens(fakeDb);
+  assert.deepEqual(entries.map(e => e.token), ['tok-owner', 'tok-viewer']);
+});
